@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mis ventas en Vinted</title>
+<meta name="claude:search" content="Panel en modo oscuro para llevar ventas de zapatillas en Vinted, devoluciones y gastos mensuales. Calcula facturación, beneficio y margen por par, con gráfico diario y copia de seguridad JSON.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/htm@3.1.1/dist/htm.umd.js"></script>
+<script>window.react=window.React</script>
+<script src="https://cdn.jsdelivr.net/npm/lucide-react@0.383.0/dist/umd/lucide-react.min.js"></script>
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{margin:0;background:#11141c;color:#e8eaf2;font-family:Barlow,system-ui,sans-serif}
+.num{font-family:'Barlow Semi Condensed',Barlow,sans-serif;font-variant-numeric:tabular-nums}
+input,select{background:#11141c;border:1px solid #323849;border-radius:8px;padding:8px 10px;width:100%;min-width:0;color:#e8eaf2;font-size:16px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid #323849;border-radius:8px;padding:7px 12px;font-weight:500}
+.btn:hover{border-color:#8d9bff}.pri,.on{background:#8d9bff;border-color:#8d9bff;color:#11141c}
+.box{background:#1a1e29;border-radius:14px;padding:16px}
+:focus-visible{outline:2px solid #8d9bff;outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const {useState:S,useEffect:E,createElement:h}=React, html=htm.bind(h), L=window.LucideReact;
+const KEY='zapas-v1';
+const MESES='Enero Febrero Marzo Abril Mayo Junio Julio Agosto Septiembre Octubre Noviembre Diciembre'.split(' ');
+const eur=n=>new Intl.NumberFormat('es-ES',{style:'currency',currency:'EUR',useGrouping:'always'}).format(n);
+const pct=n=>n.toLocaleString('es-ES',{maximumFractionDigits:1})+' %';
+const num=v=>{let s=String(v??'').replace(/[€\s]/g,'');if(s.includes(','))s=s.replace(/\./g,'').replace(',','.');return s===''?0:Number(s)};
+const sum=(a,f)=>a.reduce((t,x)=>t+f(x),0);
+const margin=s=>s.price-s.cost-s.extra;
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const pad=n=>String(n).padStart(2,'0');
+const now=new Date(), TODAY=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+const EMPTY={sales:[],returns:[],expenses:[]};
+function examples(){
+  const m=TODAY.slice(0,7), d=n=>`${m}-${pad(Math.min(n,now.getDate()))}`, x=o=>({id:uid(),ex:true,...o});
+  return {sales:[[1,'Nike Dunk Low Panda',70,3,115],[2,'Adidas Samba OG',60,0,95],[4,'Jordan 4 Military Black',190,8,285],[6,'New Balance 550',65,0,110],[8,'Nike Air Force 1',55,4,89],[10,'Asics Gel-Kayano 14',110,6,172],[12,'Jordan 1 Mid',85,5,130]].map(([n,model,cost,extra,price])=>x({date:d(n),model,cost,extra,price})),
+  returns:[x({date:d(9),model:'Nike Air Force 1',amount:89,profit:30,notes:'Talla incorrecta'})],
+  expenses:[x({month:m,concept:'Cajas y embalaje',amount:24.5}),x({month:m,concept:'Envíos varios',amount:18})]};
+}
+function clean(d){
+  if(!d||!['sales','returns','expenses'].every(k=>Array.isArray(d[k])))throw Error('formato');
+  const n=v=>Number.isFinite(+v)?+v:0, t=v=>String(v??'');
+  const base=o=>({id:t(o.id)||uid(),ex:!!o.ex,date:t(o.date),model:t(o.model)});
+  return {sales:d.sales.map(o=>({...base(o),cost:n(o.cost),extra:n(o.extra),price:n(o.price)})),
+    returns:d.returns.map(o=>({...base(o),amount:n(o.amount),profit:n(o.profit),notes:t(o.notes)})),
+    expenses:d.expenses.map(o=>({id:t(o.id)||uid(),ex:!!o.ex,month:t(o.month),concept:t(o.concept),amount:n(o.amount)}))};
+}
+let loadError=false;
+function load(){try{const r=localStorage.getItem(KEY);return r?clean(JSON.parse(r)):examples()}catch(e){loadError=true;return EMPTY}}
+
+function Confirm({label,onOk,icon,className='btn'}){
+  const [a,setA]=S(false);
+  E(()=>{if(a){const t=setTimeout(()=>setA(false),3000);return()=>clearTimeout(t)}},[a]);
+  return html`<button className=${className+(a?' !border-red-400 !text-red-300':'')} aria-label=${label||'Borrar'} onClick=${()=>{if(a){setA(false);onOk()}else setA(true)}}>${icon&&h(L[icon],{size:16})}${a?'¿Seguro?':label}</button>`;
+}
+
+const FIELDS={
+  sales:[['date','Fecha'],['model','Modelo'],['cost','Coste (€)'],['extra','Gasto Destacado (€)'],['price','Precio de Venta (€)']],
+  returns:[['date','Fecha'],['model','Modelo'],['amount','Venta a Restar (€)'],['profit','Beneficio Restado (€)'],['notes','Notas']],
+  expenses:[['concept','Concepto'],['amount','Importe (€)']]};
+const NUM=['cost','extra','price','amount','profit'];
+
+function Form({type,initial,date,onSave,onCancel}){
+  const blank=()=>({date});
+  const [f,setF]=S(()=>initial?{...initial}:blank()), [err,setErr]=S('');
+  const set=(k,v)=>setF(o=>({...o,[k]:v}));
+  const save=()=>{
+    const o={...f,ex:false};
+    for(const [k,l] of FIELDS[type]){
+      if(NUM.includes(k)){o[k]=num(o[k]);if(!Number.isFinite(o[k]))return setErr('Revisa el importe de '+l)}
+      else o[k]=String(o[k]??'').trim();
+      if(!o[k]&&['date','model','concept','price','amount'].includes(k))return setErr('Falta '+l);
+    }
+    onSave(o);setErr('');if(!initial)setF({date:o.date||date});
+  };
+  const live=num(f.price)-num(f.cost)-num(f.extra);
+  return html`<div className="box" onKeyDown=${e=>e.key==='Enter'&&e.target.tagName==='INPUT'&&save()}>
+    <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+    ${FIELDS[type].map(([k,l])=>html`<label key=${k} className=${'text-sm text-slate-400 '+(['model','concept','notes'].includes(k)?'col-span-2 md:col-span-1':'')}>${l}
+      <input type=${k==='date'?'date':'text'} inputMode=${NUM.includes(k)?'decimal':'text'} value=${f[k]??''} onChange=${e=>set(k,e.target.value)}/></label>`)}
+    </div>
+    <div className="flex flex-wrap items-center gap-3 mt-3">
+      <button className="btn pri" onClick=${save}>${initial?'Guardar cambios':type==='sales'?'Añadir venta':type==='returns'?'Registrar devolución':'Añadir gasto'}</button>
+      ${initial&&html`<button className="btn" onClick=${onCancel}>Cancelar</button>`}
+      ${type==='sales'&&Number.isFinite(live)&&num(f.price)>0&&html`<span className="num text-lg">Margen: <b className=${live<0?'text-red-300':'text-emerald-300'}>${eur(live)}</b> (${pct(live/num(f.price)*100)})</span>`}
+      <span role="alert" className="text-red-300">${err}</span>
+    </div></div>`;
+}
+
+function Chart({sales,returns,days,month}){
+  const [mode,setMode]=S('profit'), [sel,setSel]=S(null);
+  const v=Array.from({length:days},(_,i)=>{const d=month+'-'+pad(i+1), s=sales.filter(x=>x.date===d), r=returns.filter(x=>x.date===d);
+    return mode==='profit'?sum(s,margin)-sum(r,x=>x.profit):sum(s,x=>x.price)-sum(r,x=>x.amount)});
+  const hi=Math.max(0,...v), lo=Math.min(0,...v), span=hi-lo||1, zero=hi/span*100;
+  return html`<section className="box">
+    <div className="flex flex-wrap justify-between gap-2 mb-3"><h2 className="font-semibold">Evolución diaria</h2>
+      <div className="flex gap-1">${[['profit','Beneficio'],['rev','Facturación']].map(([k,l])=>html`<button key=${k} className=${'btn text-sm '+(mode===k?'on':'')} onClick=${()=>setMode(k)}>${l}</button>`)}</div></div>
+    <p className="num text-slate-300 h-6">${sel===null?'Toca un día para ver el importe (máx. '+eur(hi)+')':`Día ${sel+1}: ${eur(v[sel])}`}</p>
+    <div className="flex gap-px h-44">${v.map((x,i)=>html`<button key=${i} aria-label=${`Día ${i+1}: ${eur(x)}`} className=${'relative flex-1 '+(sel===i?'bg-white/10':'')} onClick=${()=>setSel(i)} onMouseEnter=${()=>setSel(i)}>
+      <span className="absolute inset-x-0 border-t border-slate-600" style=${{top:zero+'%'}}></span>
+      <span className=${'absolute inset-x-0 rounded-sm '+(x<0?'bg-red-400':'bg-[#8d9bff]')} style=${{top:(hi-Math.max(x,0))/span*100+'%',height:Math.abs(x)/span*100+'%'}}></span></button>`)}</div>
+    <div className="flex justify-between text-xs text-slate-500 num"><span>1</span><span>${Math.ceil(days/2)}</span><span>${days}</span></div>
+  </section>`;
+}
+
+function App(){
+  const [data,setData]=S(load), [y,setY]=S(now.getFullYear()), [m,setM]=S(now.getMonth());
+  const [tab,setTab]=S('sales'), [day,setDay]=S(''), [edit,setEdit]=S(null), [msg,setMsg]=S(''), [pending,setPending]=S(null);
+  E(()=>{if(loadError&&data===EMPTY)return;try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){setMsg('No se pudo guardar en este navegador. Exporta una copia.')}},[data]);
+  const month=`${y}-${pad(m+1)}`, days=new Date(y,m+1,0).getDate();
+  const all=[...data.sales,...data.returns];
+  const mine=x=>x.date.startsWith(month);
+  const sales=data.sales.filter(mine), returns=data.returns.filter(mine), expenses=data.expenses.filter(x=>x.month===month);
+  const spent=sum(expenses,x=>x.amount);
+  const gross=sum(sales,x=>x.price), marg=sum(sales,margin);
+  const net=marg-sum(returns,x=>x.profit)-spent;
+  const years=[...new Set([now.getFullYear()-2,now.getFullYear()-1,now.getFullYear(),now.getFullYear()+1,y,...all.map(x=>+x.date.slice(0,4)).filter(Boolean)])].sort();
+  const go=t=>{setTab(t);setEdit(null)};
+  const move=(mm,yy)=>{setM(mm);setY(yy);setDay('');setEdit(null)};
+  const save=o=>{
+    const item={...o,id:o.id||uid(),...(tab==='expenses'?{month}:{})};
+    setData(d=>({...d,[tab]:d[tab].some(x=>x.id===item.id)?d[tab].map(x=>x.id===item.id?item:x):[...d[tab],item]}));
+    if(item.date&&tab!=='expenses'){setY(+item.date.slice(0,4));setM(+item.date.slice(5,7)-1);if(day)setDay(item.date)}
+    setEdit(null);
+  };
+  const del=id=>{setData(d=>({...d,[tab]:d[tab].filter(x=>x.id!==id)}));setEdit(null)};
+  const exportar=async()=>{
+    const filename=`zapatillas-${TODAY}.json`, text=JSON.stringify(data,null,2);
+    try{
+      const dl=window.claude?.use?await window.claude.use('downloads'):null;
+      if(dl)await dl.save({filename,data:text});
+      else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download=filename;a.click()}
+    }catch(e){setMsg('La copia no se ha descargado. Vuelve a pulsar Exportar.')}
+  };
+  const importar=async e=>{
+    const file=e.target.files[0];e.target.value='';if(!file)return;
+    try{setPending(clean(JSON.parse(await file.text())));setMsg('')}catch(x){setMsg('Ese archivo no es una copia válida de esta app.')}
+  };
+  const noEx=d=>({sales:d.sales.filter(x=>!x.ex),returns:d.returns.filter(x=>!x.ex),expenses:d.expenses.filter(x=>!x.ex)});
+  const hasEx=Object.values(data).some(a=>a.some(x=>x.ex));
+  const loadEx=()=>{const e=examples();setData(d=>{const b=noEx(d);return {sales:[...b.sales,...e.sales],returns:[...b.returns,...e.returns],expenses:[...b.expenses,...e.expenses]}});move(now.getMonth(),now.getFullYear())};
+
+  const rows=(tab==='expenses'?expenses:(tab==='sales'?sales:returns).filter(x=>tab!=='sales'||!day||x.date===day)).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  const cards=[['Facturación neta',eur(gross-sum(returns,x=>x.amount)),'Ventas menos devoluciones'],
+    ['Beneficio neto final',eur(net),`Incluye ${eur(spent)} de gastos`,net<0?'text-red-300':'text-emerald-300'],
+    ['Pares vendidos',sales.length,'Ventas registradas'],
+    ['Margen medio',eur(sales.length?marg/sales.length:0)+' /par',pct(gross?marg/gross*100:0)+' sobre ventas']];
+  const defDate=TODAY.startsWith(month)?TODAY:month+'-01';
+
+  return html`<main className="max-w-5xl mx-auto p-4 space-y-4">
+    <header className="flex flex-wrap items-center gap-2">
+      <h1 className="num text-2xl mr-auto flex items-center gap-2"><${L.Footprints} className="text-[#8d9bff]"/>Mis ventas en Vinted</h1>
+      <select aria-label="Mes" className="!w-auto" value=${m} onChange=${e=>move(+e.target.value,y)}>${MESES.map((n,i)=>html`<option key=${n} value=${i}>${n}</option>`)}</select>
+      <select aria-label="Año" className="!w-auto" value=${y} onChange=${e=>move(m,+e.target.value)}>${years.map(n=>html`<option key=${n}>${n}</option>`)}</select>
+    </header>
+    ${(msg||loadError)&&html`<p role="alert" className="box text-amber-300">${msg||'No se pudieron leer los datos guardados. No se han sobrescrito; importa una copia para recuperarlos.'}</p>`}
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">${cards.map(([l,v,s,c])=>html`<div key=${l} className="box"><div className="text-sm text-slate-400">${l}</div><div className=${'num text-2xl sm:text-3xl '+(c||'')}>${v}</div><div className="text-xs text-slate-500">${s}</div></div>`)}</div>
+    <${Chart} key=${month} sales=${sales} returns=${returns} days=${days} month=${month}/>
+    <div className="grid grid-cols-3 gap-2">${[['sales','Ventas Diarias'],['returns','Devoluciones'],['expenses','Gastos del Mes']].map(([k,l])=>html`<button key=${k} className=${'btn text-sm sm:text-base '+(tab===k?'on':'')} onClick=${()=>go(k)}>${l}</button>`)}</div>
+    <${Form} key=${tab+month+(edit?.id||'')} type=${tab} initial=${edit} date=${day.startsWith(month)?day:defDate} onSave=${save} onCancel=${()=>setEdit(null)}/>
+    <section className="box">
+      ${tab==='sales'&&html`<div className="flex items-center gap-2 mb-2"><input type="date" aria-label="Filtrar por día" className="!w-auto" value=${day} min=${month+'-01'} max=${month+'-'+days} onChange=${e=>setDay(e.target.value)}/><button className=${'btn '+(day?'':'on')} onClick=${()=>setDay('')}>Todo el mes</button></div>`}
+      ${!rows.length&&html`<p className="text-slate-400 py-3">No hay registros con este filtro. Añade uno con el formulario.</p>`}
+      <ul className="divide-y divide-slate-700/60">${rows.map(r=>{const mg=tab==='sales'?margin(r):0;return html`<li key=${r.id} className="flex items-center gap-3 py-3">
+        <div className="min-w-0 flex-1"><div className="font-medium break-words">${r.model||r.concept}</div>
+          ${tab!=='expenses'&&html`<div className="text-sm text-slate-400 break-words">${r.date.split('-').reverse().join('/')}${tab==='sales'?`. Coste ${eur(r.cost)}, gasto ${eur(r.extra)}, venta ${eur(r.price)}`:r.notes?'. '+r.notes:''}</div>`}</div>
+        <div className="num text-right whitespace-nowrap">
+          ${tab==='sales'?html`<div className=${'text-xl '+(mg<0?'text-red-300':'text-emerald-300')}>${eur(mg)}</div><div className="text-xs text-slate-400">${pct(r.price?mg/r.price*100:0)}</div>`
+          :tab==='returns'?html`<div className="text-red-300">−${eur(r.amount)}</div><div className="text-xs text-slate-400">beneficio −${eur(r.profit)}</div>`
+          :html`<div className="text-lg">${eur(r.amount)}</div>`}</div>
+        <div className="flex flex-col sm:flex-row gap-1"><button className="btn !p-2" aria-label="Editar" onClick=${()=>setEdit(r)}><${L.Pencil} size=${16}/></button><${Confirm} icon="Trash2" className="btn !p-2 text-xs" onOk=${()=>del(r.id)}/></div>
+      </li>`})}</ul>
+    </section>
+    ${pending&&html`<div className="box flex flex-wrap items-center gap-2"><span>La copia tiene ${pending.sales.length} ventas y sustituirá tus datos actuales.</span><button className="btn pri" onClick=${()=>{loadError=false;setData(pending);setPending(null)}}>Importar</button><button className="btn" onClick=${()=>setPending(null)}>Cancelar</button></div>`}
+    <footer className="flex flex-wrap gap-2 text-sm pb-4">
+      <button className="btn" onClick=${exportar}><${L.Download} size=${16}/>Exportar copia</button>
+      <label className="btn cursor-pointer"><${L.Upload} size=${16}/>Importar copia<input type="file" accept=".json,application/json" className="sr-only" onChange=${importar}/></label>
+      ${hasEx?html`<button className="btn" onClick=${()=>setData(noEx)}>Quitar ejemplos</button>`:html`<button className="btn" onClick=${loadEx}>Cargar ejemplos</button>`}
+      <${Confirm} label="Empezar de cero" icon="Trash2" onOk=${()=>{loadError=false;setData({sales:[],returns:[],expenses:[]})}}/>
+    </footer>
+  </main>`;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(h(App));
+</script>
+</body>
+</html>
